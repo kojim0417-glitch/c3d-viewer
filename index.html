@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>C3D Stick Figure Viewer</title>
+  <style>
+    body { margin: 0; overflow: hidden; background: #1a1a1a; color: #fff; font-family: sans-serif; }
+    #ui {
+      position: absolute; top: 10px; left: 10px; z-index: 10;
+      background: rgba(0, 0, 0, 0.8); padding: 12px; border-radius: 8px;
+      display: flex; flex-direction: column; gap: 8px; max-width: 340px; max-height: 90vh; overflow-y: auto;
+    }
+    button, input[type="file"] { font-size: 14px; }
+    #controls { display: flex; align-items: center; gap: 8px; }
+    input[type="range"] { width: 150px; }
+    #info { font-size: 12px; color: #ccc; line-height: 1.4; }
+    details { font-size: 12px; color: #ddd; background: rgba(255,255,255,0.06); padding: 6px; border-radius: 4px; }
+    summary { cursor: pointer; font-weight: bold; }
+    #labelList { margin-top: 6px; word-break: break-word; color: #9ee7ff; }
+    .row { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="ui">
+    <input type="file" id="fileInput" accept=".c3d" />
+    <div id="controls">
+      <button id="playBtn" disabled>再生</button>
+      <input type="range" id="frameSlider" min="0" max="0" value="0" disabled />
+      <span id="frameLabel">0 / 0</span>
+    </div>
+    <div class="row">
+      <label><input type="checkbox" id="showMarkers" checked /> マーカー表示</label>
+      <label><input type="checkbox" id="showLines" checked /> スティック線表示</label>
+    </div>
+    <div id="info">C3Dファイルを選択してください（安全モード）</div>
+    <details id="labelDetails" style="display:none;">
+      <summary>読み込んだマーカー名 / 結線数</summary>
+      <div id="labelList"></div>
+    </details>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x1a1a1a);
+
+    const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.01, 500);
+    camera.position.set(2, 1.8, 3.5);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(window.devicePixelRatio);
+    document.body.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 1, 0);
+    controls.update();
+
+    scene.add(new THREE.GridHelper(6, 12, 0x555555, 0x333333));
+    scene.add(new THREE.AxesHelper(0.5));
+    scene.add(new THREE.AmbientLight(0xffffff, 0.8));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+    dirLight.position.set(5, 10, 5);
+    scene.add(dirLight);
+
+    const DEFAULT_SEGMENTS = [
+      ['LFHD', 'RFHD'], ['LFHD', 'LBHD'], ['RFHD', 'RBHD'], ['LBHD', 'RBHD'],
+      ['C7', 'T10'], ['CLAV', 'STRN'], ['C7', 'CLAV'], ['T10', 'STRN'],
+      ['C7', 'RSHO'], ['C7', 'LSHO'], ['CLAV', 'RSHO'], ['CLAV', 'LSHO'],
+      ['LASI', 'RASI'], ['LASI', 'LPSI'], ['RASI', 'RPSI'], ['LPSI', 'RPSI'],
+      ['LASI', 'SACR'], ['RASI', 'SACR'], ['T10', 'RPSI'], ['T10', 'LPSI'], ['T10', 'SACR'],
+      ['RSHO', 'RUPA'], ['RUPA', 'RELB'], ['RSHO', 'RELB'],
+      ['RELB', 'RFRM'], ['RFRM', 'RWRA'], ['RFRM', 'RWRB'],
+      ['RELB', 'RWRA'], ['RELB', 'RWRB'], ['RWRA', 'RWRB'],
+      ['RWRA', 'RFIN'], ['RWRB', 'RFIN'],
+      ['LSHO', 'LUPA'], ['LUPA', 'LELB'], ['LSHO', 'LELB'],
+      ['LELB', 'LFRM'], ['LFRM', 'LWRA'], ['LFRM', 'LWRB'],
+      ['LELB', 'LWRA'], ['LELB', 'LWRB'], ['LWRA', 'LWRB'],
+      ['LWRA', 'LFIN'], ['LWRB', 'LFIN'],
+      ['RASI', 'RTHI'], ['RTHI', 'RKNE'], ['RASI', 'RKNE'], ['RPSI', 'RKNE'],
+      ['RKNE', 'RTIB'], ['RTIB', 'RANK'], ['RKNE', 'RANK'],
+      ['RANK', 'RHEE'], ['RANK', 'RTOE'], ['RHEE', 'RTOE'],
+      ['LASI', 'LTHI'], ['LTHI', 'LKNE'], ['LASI', 'LKNE'], ['LPSI', 'LKNE'],
+      ['LKNE', 'LTIB'], ['LTIB', 'LANK'], ['LKNE', 'LANK'],
+      ['LANK', 'LHEE'], ['LANK', 'LTOE'], ['LHEE', 'LTOE'],
+    ];
+
+    let c3dData = null;
+    let markerMeshes = [];
+    let activePairs = [];
+    let stickLines = null;
+    let isPlaying = false;
+    let currentFrame = 0;
+    let lastTime = 0;
+
+    const fileInput = document.getElementById('fileInput');
+    const playBtn = document.getElementById('playBtn');
+    const frameSlider = document.getElementById('frameSlider');
+    const frameLabel = document.getElementById('frameLabel');
+    const info = document.getElementById('info');
+    const showMarkersChk = document.getElementById('showMarkers');
+    const showLinesChk = document.getElementById('showLines');
+    const labelDetails = document.getElementById('labelDetails');
+    const labelList = document.getElementById('labelList');
+
+    // 安全なパラメータ読み込み（無限ループ防止・例外キャッチ付き）
+    function parsePointLabelsSafe(view, paramBlock) {
+      const labels = [];
+      try {
+        let offset = (paramBlock - 1) * 512;
+        if (offset < 0 || offset + 4 >= view.byteLength) return labels;
+
+        const numParamBlocks = view.getUint8(offset + 2);
+        const paramEnd = Math.min(offset + numParamBlocks * 512, view.byteLength);
+        let ptr = offset + 4;
+        const groups = {};
+        const params = [];
+
+        let guard = 0;
+        while (ptr + 2 < paramEnd && guard < 1000) {
+          guard++;
+          const nameLen = view.getInt8(ptr);
+          const id = view.getInt8(ptr + 1);
+          ptr += 2;
+          if (nameLen === 0) break;
+
+          const absNameLen = Math.abs(nameLen);
+          if (ptr + absNameLen + 2 > paramEnd) break;
+
+          let name = '';
+          for (let i = 0; i < absNameLen; i++) {
+            name += String.fromCharCode(view.getUint8(ptr + i));
+          }
+          ptr += absNameLen;
+
+          const nextOffset = view.getInt16(ptr, true);
+          if (nextOffset <= 0) break; // 無限ループ防止
+          const nextPtr = ptr + nextOffset;
+          ptr += 2;
+
+          if (id < 0) {
+            groups[Math.abs(id)] = name.trim().toUpperCase();
+          } else {
+            if (ptr + 2 > paramEnd) break;
+            const dataType = view.getInt8(ptr);
+            const numDims = view.getUint8(ptr + 1);
+            ptr += 2;
+            const dims = [];
+            for (let d = 0; d < numDims; d++) {
+              if (ptr + d >= paramEnd) break;
+              dims.push(view.getUint8(ptr + d));
+            }
+            ptr += numDims;
+            params.push({ groupId: id, name: name.trim().toUpperCase(), dataType, dims, dataPtr: ptr });
+          }
+          if (nextPtr <= ptr - 2) break;
+          ptr = nextPtr;
+        }
+
+        const labelParam = params.find(p => groups[p.groupId] === 'POINT' && p.name === 'LABELS');
+        if (labelParam && labelParam.dataType === -1 && labelParam.dims.length >= 2) {
+          const strLen = labelParam.dims[0];
+          const count = labelParam.dims[1];
+          let p = labelParam.dataPtr;
+          for (let i = 0; i < count; i++) {
+            let s = '';
+            for (let c = 0; c < strLen; c++) {
+              if (p + c < view.byteLength) {
+                s += String.fromCharCode(view.getUint8(p + c));
+              }
+            }
+            labels.push(s.trim());
+            p += strLen;
+          }
+        }
+      } catch (e) {
+        console.warn('ラベル解析スキップ:', e);
+      }
+      return labels;
+    }
+
+    function parseC3D(arrayBuffer) {
+      const view = new DataView(arrayBuffer);
+      const paramBlock = view.getUint8(0);
+      const numPoints = view.getUint16(2, true);
+      const numAnalogPerFrame = view.getUint16(4, true);
+      const firstFrame = view.getUint16(6, true);
+      const lastFrame = view.getUint16(8, true);
+      const scaleFactor = view.getFloat32(12, true);
+      const dataStartBlock = view.getUint16(16, true);
+      const frameRate = view.getFloat32(20, true);
+
+      const isFloat = scaleFactor < 0;
+      const absScale = Math.abs(scaleFactor);
+      const numFrames = lastFrame - firstFrame + 1;
+      const dataStartByte = (dataStartBlock - 1) * 512;
+      const bytesPerAnalog = isFloat ? 4 : 2;
+
+      const labels = parsePointLabelsSafe(view, paramBlock);
+      const frames = [];
+      let offset = dataStartByte;
+      const unitScale = 0.001;
+
+      for (let f = 0; f < numFrames; f++) {
+        const framePoints = [];
+        for (let p = 0; p < numPoints; p++) {
+          if (offset + (isFloat ? 16 : 8) > view.byteLength) break;
+          let x, y, z;
+          if (isFloat) {
+            x = view.getFloat32(offset, true);
+            y = view.getFloat32(offset + 4, true);
+            z = view.getFloat32(offset + 8, true);
+            offset += 16;
+          } else {
+            x = view.getInt16(offset, true) * absScale;
+            y = view.getInt16(offset + 2, true) * absScale;
+            z = view.getInt16(offset + 4, true) * absScale;
+            offset += 8;
+          }
+          const valid = Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z) && !(x === 0 && y === 0 && z === 0);
+          framePoints.push({
+            x: valid ? x * unitScale : 0,
+            y: valid ? z * unitScale : 0,
+            z: valid ? -y * unitScale : 0,
+            valid
+          });
+        }
+        offset += numAnalogPerFrame * bytesPerAnalog;
+        frames.push(framePoints);
+      }
+
+      return { frames, numPoints, numFrames: frames.length, frameRate: frameRate || 100, labels };
+    }
+
+    function normalizeLabel(name) {
+      return name.split(':').pop().trim().toUpperCase();
+    }
+
+    function initSkeleton(data) {
+      markerMeshes.forEach(m => scene.remove(m));
+      markerMeshes = [];
+      if (stickLines) {
+        scene.remove(stickLines);
+        stickLines.geometry.dispose();
+        stickLines = null;
+      }
+
+      const geo = new THREE.SphereGeometry(0.025, 12, 12);
+      const mat = new THREE.MeshStandardMaterial({ color: 0x00d2ff });
+      for (let i = 0; i < data.numPoints; i++) {
+        const mesh = new THREE.Mesh(geo, mat);
+        scene.add(mesh);
+        markerMeshes.push(mesh);
+      }
+
+      const labelToIdx = new Map();
+      data.labels.forEach((lbl, idx) => {
+        if (idx < data.numPoints && lbl) {
+          labelToIdx.set(normalizeLabel(lbl), idx);
+        }
+      });
+
+      activePairs = [];
+      for (const [a, b] of DEFAULT_SEGMENTS) {
+        if (labelToIdx.has(a) && labelToIdx.has(b)) {
+          activePairs.push([labelToIdx.get(a), labelToIdx.get(b)]);
+        }
+      }
+
+      if (activePairs.length > 0) {
+        const lineGeo = new THREE.BufferGeometry();
+        const positions = new Float32Array(activePairs.length * 2 * 3);
+        lineGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        const lineMat = new THREE.LineBasicMaterial({ color: 0xffcc00 });
+        stickLines = new THREE.LineSegments(lineGeo, lineMat);
+        scene.add(stickLines);
+      }
+
+      labelDetails.style.display = 'block';
+      labelList.textContent = `結線数: ${activePairs.length}本 / ラベル: ${data.labels.length > 0 ? data.labels.join(', ') : '取得なし'}`;
+    }
+
+    function updateFrame(frameIdx) {
+      if (!c3dData || !c3dData.frames[frameIdx]) return;
+      const pts = c3dData.frames[frameIdx];
+
+      const showM = showMarkersChk.checked;
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        markerMeshes[i].visible = showM && p.valid;
+        if (p.valid) {
+          markerMeshes[i].position.set(p.x, p.y, p.z);
+        }
+      }
+
+      if (stickLines) {
+        stickLines.visible = showLinesChk.checked;
+        const posAttr = stickLines.geometry.attributes.position;
+        const arr = posAttr.array;
+        for (let i = 0; i < activePairs.length; i++) {
+          const [idxA, idxB] = activePairs[i];
+          const pA = pts[idxA];
+          const pB = pts[idxB];
+          const base = i * 6;
+          if (pA && pB && pA.valid && pB.valid) {
+            arr[base] = pA.x;     arr[base + 1] = pA.y; arr[base + 2] = pA.z;
+            arr[base + 3] = pB.x; arr[base + 4] = pB.y; arr[base + 5] = pB.z;
+          } else {
+            arr[base] = arr[base + 1] = arr[base + 2] = 0;
+            arr[base + 3] = arr[base + 4] = arr[base + 5] = 0;
+          }
+        }
+        posAttr.needsUpdate = true;
+      }
+
+      frameSlider.value = frameIdx;
+      frameLabel.textContent = `${frameIdx + 1} / ${c3dData.numFrames}`;
+    }
+
+    function focusCameraSafe(data) {
+      if (!data.frames || data.frames.length === 0) return;
+      const pts = data.frames[0].filter(p => p.valid);
+      if (pts.length === 0) return;
+      let cx = 0, cy = 0, cz = 0;
+      pts.forEach(p => { cx += p.x; cy += p.y; cz += p.z; });
+      cx /= pts.length; cy /= pts.length; cz /= pts.length;
+      if (Number.isFinite(cx) && Number.isFinite(cy) && Number.isFinite(cz)) {
+        controls.target.set(cx, cy, cz);
+        camera.position.set(cx + 2.0, cy + 0.8, cz + 3.0);
+        controls.update();
+      }
+    }
+
+    fileInput.addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      try {
+        const buf = await file.arrayBuffer();
+        c3dData = parseC3D(buf);
+        initSkeleton(c3dData);
+        currentFrame = 0;
+        isPlaying = false;
+        playBtn.textContent = '再生';
+        playBtn.disabled = false;
+        frameSlider.disabled = false;
+        frameSlider.max = Math.max(0, c3dData.numFrames - 1);
+        updateFrame(0);
+        focusCameraSafe(c3dData);
+        info.textContent = `${file.name} | マーカー: ${c3dData.numPoints} | ${c3dData.numFrames}フレーム (${c3dData.frameRate.toFixed(1)}Hz)`;
+      } catch (err) {
+        info.textContent = `読み込みエラー: ${err.message}`;
+        console.error(err);
+      }
+    });
+
+    playBtn.addEventListener('click', () => {
+      isPlaying = !isPlaying;
+      playBtn.textContent = isPlaying ? '一時停止' : '再生';
+      lastTime = performance.now();
+    });
+
+    frameSlider.addEventListener('input', (e) => {
+      currentFrame = parseInt(e.target.value, 10);
+      updateFrame(currentFrame);
+    });
+
+    showMarkersChk.addEventListener('change', () => updateFrame(currentFrame));
+    showLinesChk.addEventListener('change', () => updateFrame(currentFrame));
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      if (isPlaying && c3dData) {
+        const dt = (now - lastTime) / 1000;
+        if (dt >= 1 / c3dData.frameRate) {
+          currentFrame = (currentFrame + 1) % c3dData.numFrames;
+          updateFrame(currentFrame);
+          lastTime = now;
+        }
+      }
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>
